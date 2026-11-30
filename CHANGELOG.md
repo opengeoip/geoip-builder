@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.16](https://github.com/opengeoip/geoip-builder/compare/v0.4.15...v0.4.16) - 2026-11-30
+
+### Other
+
+- update Cargo.lock dependencies
+- update Cargo.toml dependencies
+
 ## [0.4.15](https://github.com/opengeoip/geoip-builder/compare/v0.4.14...v0.4.15) - 2026-11-23
 
 ### Other
