@@ -9,7 +9,9 @@ geoip-builder build               # write out/country.mmdb, city.mmdb and asn.mm
 geoip-builder build --csv         # also write the databases as CSV files in out/csv/
 ```
 
-`fetch` downloads the bulk sources and the latest [geofeed catalog](https://github.com/opengeoip/geofeeds), then every geofeed it lists. It uses conditional requests, so a run where nothing changed is quick. When a download fails, the previous copy is kept and `fetch` exits with an error at the end. Failed geofeeds are listed in `data/geofeeds/failures.tsv`.
+`fetch` downloads the bulk sources and the latest [geofeed catalog](https://github.com/opengeoip/geofeeds), then every geofeed it lists. It uses conditional requests, so a run where nothing changed is quick. A bulk download that fails on a network error or an HTTP 408, 429 or 5xx is tried again after 15 s, 1 min and 3 min. When it still fails, the previous copy is kept and `fetch` exits with an error at the end. Failed geofeeds are listed in `data/geofeeds/failures.tsv`.
+
+Requests to the GitHub API use `GH_TOKEN` or `GITHUB_TOKEN` when one is set, and requests to PeeringDB use the API key in `PEERINGDB_API_KEY`. Without them, both services rate limit by IP address, which CI runners share.
 
 `build` never touches the network: it can be replayed on a saved data directory.
 
