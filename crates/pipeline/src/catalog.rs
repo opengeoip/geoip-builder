@@ -108,8 +108,7 @@ pub fn discover(options: &DiscoverOptions<'_>, log: &mut Log<'_>) -> Result<()> 
     if options.fetch {
         let fetcher = ::fetch::Fetcher::new(options.data_dir)?;
         for source in sources::registries() {
-            fetcher
-                .fetch(&source)
+            crate::fetch::fetch_with_retries(&fetcher, &source, log)
                 .with_context(|| format!("downloading {}", source.name))?;
             log(format!("{}: up to date", source.name));
         }

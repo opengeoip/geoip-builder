@@ -1,6 +1,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
+use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -53,6 +54,22 @@ pub fn is_rate_limited(error: &anyhow::Error) -> bool {
     )
 }
 
+pub fn is_transient(error: &anyhow::Error) -> bool {
+    match error.downcast_ref::<ureq::Error>() {
+        Some(ureq::Error::StatusCode(status)) => matches!(status, 408 | 429 | 500..),
+        Some(
+            ureq::Error::Io(_)
+            | ureq::Error::Timeout(_)
+            | ureq::Error::HostNotFound
+            | ureq::Error::ConnectionFailed
+            | ureq::Error::Protocol(_)
+            | ureq::Error::BodyStalled,
+        ) => true,
+        Some(_) => false,
+        None => error.downcast_ref::<io::Error>().is_some(),
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Options {
     pub connect_timeout: Duration,
@@ -60,14 +77,14 @@ pub struct Options {
     pub max_size: u64,
     pub verify_tls: bool,
     pub github_token: Option<String>,
+    pub peeringdb_api_key: Option<String>,
 }
 
-// Unauthenticated calls share the 60 requests/hour limit of the runner's IP.
-fn github_token() -> Option<String> {
-    ["GH_TOKEN", "GITHUB_TOKEN"]
-        .into_iter()
+fn env_secret(names: &[&str]) -> Option<String> {
+    names
+        .iter()
         .filter_map(|name| std::env::var(name).ok())
-        .find(|token| !token.is_empty())
+        .find(|value| !value.is_empty())
 }
 
 impl Default for Options {
@@ -77,7 +94,10 @@ impl Default for Options {
             global_timeout: None,
             max_size: u64::MAX,
             verify_tls: true,
-            github_token: github_token(),
+            // Unauthenticated calls share the 60 requests/hour limit of the runner's IP.
+            github_token: env_secret(&["GH_TOKEN", "GITHUB_TOKEN"]),
+            // Anonymous PeeringDB calls are rate limited per IP, and runners share theirs.
+            peeringdb_api_key: env_secret(&["PEERINGDB_API_KEY"]),
         }
     }
 }
@@ -87,6 +107,7 @@ pub struct Fetcher {
     dir: PathBuf,
     max_size: u64,
     github_token: Option<String>,
+    peeringdb_api_key: Option<String>,
 }
 
 impl Fetcher {
@@ -113,11 +134,33 @@ impl Fetcher {
             dir,
             max_size: options.max_size,
             github_token: options.github_token,
+            peeringdb_api_key: options.peeringdb_api_key,
         })
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    pub fn fetch_with_retries(
+        &self,
+        source: &Source,
+        delays: &[Duration],
+        mut on_retry: impl FnMut(&anyhow::Error, Duration),
+    ) -> Result<Outcome> {
+        let mut delays = delays.iter();
+        loop {
+            match self.fetch(source) {
+                Err(error) if is_transient(&error) => match delays.next() {
+                    Some(&delay) => {
+                        on_retry(&error, delay);
+                        thread::sleep(delay);
+                    }
+                    None => return Err(error),
+                },
+                result => return result,
+            }
+        }
     }
 
     pub fn fetch(&self, source: &Source) -> Result<Outcome> {
@@ -135,6 +178,11 @@ impl Fetcher {
             && source.url.starts_with("https://api.github.com/")
         {
             request = request.header("Authorization", &format!("Bearer {token}"));
+        }
+        if let Some(key) = &self.peeringdb_api_key
+            && source.url.starts_with("https://www.peeringdb.com/api/")
+        {
+            request = request.header("Authorization", &format!("Api-Key {key}"));
         }
         if let Some(meta) = &previous {
             if let Some(etag) = &meta.etag {
@@ -191,5 +239,42 @@ impl Fetcher {
         let mut file = File::create(&meta_path)?;
         file.write_all(&serde_json::to_vec_pretty(&meta)?)?;
         Ok(Outcome::Downloaded(size))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::TcpListener;
+
+    use super::*;
+
+    #[test]
+    fn transient_errors() {
+        assert!(is_transient(&ureq::Error::StatusCode(429).into()));
+        assert!(is_transient(&ureq::Error::StatusCode(503).into()));
+        assert!(is_transient(&ureq::Error::ConnectionFailed.into()));
+        assert!(is_transient(
+            &anyhow::Error::from(io::Error::from(io::ErrorKind::UnexpectedEof))
+                .context("downloading")
+        ));
+        assert!(!is_transient(&ureq::Error::StatusCode(404).into()));
+        assert!(!is_transient(&anyhow::anyhow!("parse error")));
+    }
+
+    #[test]
+    fn retries_until_the_delays_run_out() {
+        let port = TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let dir = std::env::temp_dir().join(format!("fetch-retries-{}", std::process::id()));
+        let fetcher = Fetcher::new(&dir).unwrap();
+        let source = Source::new("closed", format!("http://127.0.0.1:{port}/"));
+        let mut retries = 0;
+        let result = fetcher.fetch_with_retries(&source, &[Duration::ZERO; 2], |_, _| retries += 1);
+        let _ = fs::remove_dir_all(&dir);
+        assert!(result.is_err());
+        assert_eq!(retries, 2);
     }
 }
