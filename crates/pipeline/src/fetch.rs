@@ -17,10 +17,31 @@ pub struct FetchOptions<'a> {
     pub arin_check_sample: usize,
 }
 
+// Registry servers drop connections from CI runners for a few minutes at a time.
+pub const RETRY_DELAYS: [Duration; 3] = [
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+    Duration::from_secs(180),
+];
+
+pub fn fetch_with_retries(
+    fetcher: &Fetcher,
+    source: &::fetch::Source,
+    log: &mut Log<'_>,
+) -> Result<Outcome> {
+    fetcher.fetch_with_retries(source, &RETRY_DELAYS, |error, delay| {
+        log(format!(
+            "{}: {error:#}, retrying in {}s",
+            source.name,
+            delay.as_secs()
+        ))
+    })
+}
+
 fn bulk_sources(options: &FetchOptions<'_>, fetcher: &Fetcher, log: &mut Log<'_>) -> Vec<String> {
     let mut failed = Vec::new();
     for source in sources::all(options.collectors, options.vrps_url) {
-        match fetcher.fetch(&source) {
+        match fetch_with_retries(fetcher, &source, log) {
             Ok(Outcome::Downloaded(size)) => {
                 log(format!("{}: downloaded {size} bytes", source.name))
             }
@@ -46,6 +67,7 @@ pub fn geofeed_fetcher(data_dir: &Path, global_timeout: Duration) -> Result<Fetc
             max_size: 256 << 20,
             verify_tls: false,
             github_token: None,
+            peeringdb_api_key: None,
         },
     )
 }
@@ -92,7 +114,7 @@ pub fn fetch(options: &FetchOptions<'_>, log: &mut Log<'_>) -> Result<()> {
     let mut failed = failed;
     if catalog::is_remote(options.geofeeds) {
         let source = sources::catalog(options.geofeeds);
-        match fetcher.fetch(&source) {
+        match fetch_with_retries(&fetcher, &source, log) {
             Ok(Outcome::Downloaded(size)) => {
                 log(format!("{}: downloaded {size} bytes", source.name))
             }
