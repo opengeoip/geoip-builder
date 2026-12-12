@@ -15,6 +15,7 @@ pub struct FetchOptions<'a> {
     pub geofeeds: &'a str,
     pub geofeed_workers: usize,
     pub arin_check_sample: usize,
+    pub max_stale: Duration,
 }
 
 // Registry servers drop connections from CI runners for a few minutes at a time.
@@ -38,24 +39,40 @@ pub fn fetch_with_retries(
     })
 }
 
-fn bulk_sources(options: &FetchOptions<'_>, fetcher: &Fetcher, log: &mut Log<'_>) -> Vec<String> {
-    let mut failed = Vec::new();
-    for source in sources::all(options.collectors, options.vrps_url) {
-        match fetch_with_retries(fetcher, &source, log) {
-            Ok(Outcome::Downloaded(size)) => {
-                log(format!("{}: downloaded {size} bytes", source.name))
-            }
-            Ok(Outcome::NotModified) => log(format!("{}: not modified", source.name)),
-            Err(error) => {
+// A registry can refuse CI runners for days while its last copy is still good enough.
+pub fn refresh(
+    fetcher: &Fetcher,
+    source: &::fetch::Source,
+    max_stale: Duration,
+    log: &mut Log<'_>,
+) -> Result<()> {
+    match fetch_with_retries(fetcher, source, log) {
+        Ok(Outcome::Downloaded(size)) => log(format!("{}: downloaded {size} bytes", source.name)),
+        Ok(Outcome::NotModified) => log(format!("{}: not modified", source.name)),
+        Err(error) => match fetcher.age(source).filter(|age| *age <= max_stale) {
+            Some(age) => log(format!(
+                "{}: failed, using the copy from {} h ago: {error:#}",
+                source.name,
+                age.as_secs() / 3600
+            )),
+            None => {
                 log(format!(
                     "{}: failed, keeping the previous copy: {error:#}",
                     source.name
                 ));
-                failed.push(source.name);
+                return Err(error);
             }
-        }
+        },
     }
-    failed
+    Ok(())
+}
+
+fn bulk_sources(options: &FetchOptions<'_>, fetcher: &Fetcher, log: &mut Log<'_>) -> Vec<String> {
+    sources::all(options.collectors, options.vrps_url)
+        .into_iter()
+        .filter(|source| refresh(fetcher, source, options.max_stale, log).is_err())
+        .map(|source| source.name)
+        .collect()
 }
 
 pub fn geofeed_fetcher(data_dir: &Path, global_timeout: Duration) -> Result<Fetcher> {
@@ -114,18 +131,8 @@ pub fn fetch(options: &FetchOptions<'_>, log: &mut Log<'_>) -> Result<()> {
     let mut failed = failed;
     if catalog::is_remote(options.geofeeds) {
         let source = sources::catalog(options.geofeeds);
-        match fetch_with_retries(&fetcher, &source, log) {
-            Ok(Outcome::Downloaded(size)) => {
-                log(format!("{}: downloaded {size} bytes", source.name))
-            }
-            Ok(Outcome::NotModified) => log(format!("{}: not modified", source.name)),
-            Err(error) => {
-                log(format!(
-                    "{}: failed, keeping the previous copy: {error:#}",
-                    source.name
-                ));
-                failed.push(source.name);
-            }
+        if refresh(&fetcher, &source, options.max_stale, log).is_err() {
+            failed.push(source.name);
         }
     } else {
         catalog::refresh(options.data_dir, Path::new(options.geofeeds), &[], log)?;

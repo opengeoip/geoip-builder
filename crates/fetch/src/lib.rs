@@ -38,7 +38,13 @@ pub struct Meta {
     pub etag: Option<String>,
     pub last_modified: Option<String>,
     pub fetched_at: u64,
+    #[serde(default)]
+    pub checked_at: u64,
     pub size: u64,
+}
+
+fn now() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -163,15 +169,31 @@ impl Fetcher {
         }
     }
 
-    pub fn fetch(&self, source: &Source) -> Result<Outcome> {
-        let path = source.path(&self.dir);
-        let meta_path = source.meta_path(&self.dir);
-        let previous: Option<Meta> = path
+    fn meta(&self, source: &Source) -> Option<Meta> {
+        source
+            .path(&self.dir)
             .exists()
-            .then(|| fs::read(&meta_path).ok())
+            .then(|| fs::read(source.meta_path(&self.dir)).ok())
             .flatten()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .filter(|meta: &Meta| meta.url == source.url);
+            .filter(|meta: &Meta| meta.url == source.url)
+    }
+
+    fn write_meta(&self, source: &Source, meta: &Meta) -> Result<()> {
+        let mut file = File::create(source.meta_path(&self.dir))?;
+        file.write_all(&serde_json::to_vec_pretty(meta)?)?;
+        Ok(())
+    }
+
+    pub fn age(&self, source: &Source) -> Option<Duration> {
+        let meta = self.meta(source)?;
+        let checked = meta.fetched_at.max(meta.checked_at);
+        Some(Duration::from_secs(now().ok()?.saturating_sub(checked)))
+    }
+
+    pub fn fetch(&self, source: &Source) -> Result<Outcome> {
+        let path = source.path(&self.dir);
+        let mut previous = self.meta(source);
 
         let mut request = self.agent.get(&source.url);
         if let Some(token) = &self.github_token
@@ -196,6 +218,10 @@ impl Fetcher {
             .call()
             .with_context(|| format!("GET {}", source.url))?;
         if response.status() == 304 {
+            if let Some(meta) = &mut previous {
+                meta.checked_at = now()?;
+                self.write_meta(source, meta)?;
+            }
             return Ok(Outcome::NotModified);
         }
         let header = |name: &str| {
@@ -229,15 +255,18 @@ impl Fetcher {
             .sync_all()?;
         fs::rename(&partial, &path)?;
 
-        let meta = Meta {
-            url: source.url.clone(),
-            etag,
-            last_modified,
-            fetched_at: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-            size,
-        };
-        let mut file = File::create(&meta_path)?;
-        file.write_all(&serde_json::to_vec_pretty(&meta)?)?;
+        let fetched_at = now()?;
+        self.write_meta(
+            source,
+            &Meta {
+                url: source.url.clone(),
+                etag,
+                last_modified,
+                fetched_at,
+                checked_at: fetched_at,
+                size,
+            },
+        )?;
         Ok(Outcome::Downloaded(size))
     }
 }
@@ -276,5 +305,25 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         assert!(result.is_err());
         assert_eq!(retries, 2);
+    }
+
+    #[test]
+    fn age_counts_from_the_last_check() {
+        let dir = std::env::temp_dir().join(format!("fetch-age-{}", std::process::id()));
+        let fetcher = Fetcher::new(&dir).unwrap();
+        let source = Source::new("copy", "http://127.0.0.1:1/");
+        assert!(fetcher.age(&source).is_none());
+        fs::write(source.path(&dir), "data").unwrap();
+        let checked_at = now().unwrap() - 7200;
+        let meta = Meta {
+            url: source.url.clone(),
+            fetched_at: checked_at - 86400,
+            checked_at,
+            ..Meta::default()
+        };
+        fetcher.write_meta(&source, &meta).unwrap();
+        let age = fetcher.age(&source).unwrap().as_secs();
+        let _ = fs::remove_dir_all(&dir);
+        assert!((7200..7260).contains(&age));
     }
 }
