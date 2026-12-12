@@ -102,15 +102,15 @@ pub struct DiscoverOptions<'a> {
     pub manual: Option<&'a Path>,
     pub fetch: bool,
     pub arin_check_sample: usize,
+    pub max_stale: Duration,
 }
 
 pub fn discover(options: &DiscoverOptions<'_>, log: &mut Log<'_>) -> Result<()> {
     if options.fetch {
         let fetcher = ::fetch::Fetcher::new(options.data_dir)?;
         for source in sources::registries() {
-            crate::fetch::fetch_with_retries(&fetcher, &source, log)
+            crate::fetch::refresh(&fetcher, &source, options.max_stale, log)
                 .with_context(|| format!("downloading {}", source.name))?;
-            log(format!("{}: up to date", source.name));
         }
     }
     let check = arin_check::run(

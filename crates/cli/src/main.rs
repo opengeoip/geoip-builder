@@ -5,6 +5,7 @@ mod evaluate;
 
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Result;
 use clap::{Args, Parser, Subcommand};
@@ -39,6 +40,12 @@ struct DataArgs {
     arin_check_sample: usize,
     #[arg(long, default_value = sources::CATALOG_URL)]
     geofeeds: String,
+    #[arg(long, default_value_t = 3)]
+    max_stale_days: u64,
+}
+
+fn days(days: u64) -> Duration {
+    Duration::from_secs(days * 86400)
 }
 
 impl DataArgs {
@@ -64,6 +71,7 @@ impl DataArgs {
             geofeeds: &self.geofeeds,
             geofeed_workers: self.geofeed_workers,
             arin_check_sample: self.arin_check_sample,
+            max_stale: days(self.max_stale_days),
         }
     }
 
@@ -93,6 +101,8 @@ enum Command {
         fetch: bool,
         #[arg(long, default_value_t = 10)]
         arin_check_sample: usize,
+        #[arg(long, default_value_t = 3)]
+        max_stale_days: u64,
     },
     CheckCatalog {
         #[arg(long)]
@@ -215,6 +225,7 @@ fn main() -> Result<()> {
             manual,
             fetch,
             arin_check_sample,
+            max_stale_days,
         } => pipeline::catalog::discover(
             &pipeline::catalog::DiscoverOptions {
                 data_dir: &data_dir,
@@ -222,6 +233,7 @@ fn main() -> Result<()> {
                 manual: manual.as_deref(),
                 fetch,
                 arin_check_sample,
+                max_stale: days(max_stale_days),
             },
             &mut log,
         ),
