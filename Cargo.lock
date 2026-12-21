@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "analysis"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "ipnet",
@@ -251,7 +251,7 @@ checksum = "e0921b3876b3a1df8a1c9f912e7f94342458022c2e84288015893d83c4d62a79"
 
 [[package]]
 name = "cli"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "analysis",
  "anyhow",
@@ -351,7 +351,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fetch"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "serde",
@@ -585,7 +585,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "merge"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "ipnet",
  "maxminddb",
@@ -607,7 +607,7 @@ dependencies = [
 
 [[package]]
 name = "mmdb-writer"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "ipnet",
  "maxminddb",
@@ -616,7 +616,7 @@ dependencies = [
 
 [[package]]
 name = "model"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "ipnet",
 ]
@@ -678,7 +678,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pipeline"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "analysis",
  "anyhow",
@@ -919,7 +919,7 @@ dependencies = [
 
 [[package]]
 name = "src-arin"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "model",
@@ -930,7 +930,7 @@ dependencies = [
 
 [[package]]
 name = "src-asnames"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "model",
@@ -938,7 +938,7 @@ dependencies = [
 
 [[package]]
 name = "src-atlas"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "bzip2",
@@ -948,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "src-bgp"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "bgpkit-parser",
@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "src-delegated"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "ipnet",
@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "src-geofeed"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "csv",
@@ -981,7 +981,7 @@ dependencies = [
 
 [[package]]
 name = "src-rpki"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "ipnet",
@@ -992,7 +992,7 @@ dependencies = [
 
 [[package]]
 name = "src-rpsl"
-version = "0.4.19"
+version = "0.4.20"
 dependencies = [
  "anyhow",
  "ipnet",
