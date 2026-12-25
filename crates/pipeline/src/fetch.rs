@@ -46,7 +46,18 @@ pub fn refresh(
     max_stale: Duration,
     log: &mut Log<'_>,
 ) -> Result<()> {
-    match fetch_with_retries(fetcher, source, log) {
+    let result = fetch_with_retries(fetcher, source, log);
+    settle(fetcher, source, result, max_stale, log)
+}
+
+fn settle(
+    fetcher: &Fetcher,
+    source: &::fetch::Source,
+    result: Result<Outcome>,
+    max_stale: Duration,
+    log: &mut Log<'_>,
+) -> Result<()> {
+    match result {
         Ok(Outcome::Downloaded(size)) => log(format!("{}: downloaded {size} bytes", source.name)),
         Ok(Outcome::NotModified) => log(format!("{}: not modified", source.name)),
         Err(error) => match fetcher.age(source).filter(|age| *age <= max_stale) {
@@ -67,12 +78,31 @@ pub fn refresh(
     Ok(())
 }
 
+// RIPE publishes the archive of a day at about 02:15 UTC the next day.
+fn refresh_atlas(fetcher: &Fetcher, max_stale: Duration, log: &mut Log<'_>) -> Result<()> {
+    let yesterday = sources::atlas(1);
+    match fetch_with_retries(fetcher, &yesterday, log) {
+        Err(error) if fetch::is_not_found(&error) => {
+            log(format!(
+                "{}: not published yet, using the archive of the day before",
+                yesterday.name
+            ));
+            refresh(fetcher, &sources::atlas(2), max_stale, log)
+        }
+        result => settle(fetcher, &yesterday, result, max_stale, log),
+    }
+}
+
 fn bulk_sources(options: &FetchOptions<'_>, fetcher: &Fetcher, log: &mut Log<'_>) -> Vec<String> {
-    sources::all(options.collectors, options.vrps_url)
+    let mut failed: Vec<String> = sources::all(options.collectors, options.vrps_url)
         .into_iter()
         .filter(|source| refresh(fetcher, source, options.max_stale, log).is_err())
         .map(|source| source.name)
-        .collect()
+        .collect();
+    if refresh_atlas(fetcher, options.max_stale, log).is_err() {
+        failed.push(sources::atlas(1).name);
+    }
+    failed
 }
 
 pub fn geofeed_fetcher(data_dir: &Path, global_timeout: Duration) -> Result<Fetcher> {
