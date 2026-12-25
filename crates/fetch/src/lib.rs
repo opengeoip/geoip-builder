@@ -1,10 +1,11 @@
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
+use flate2::read::MultiGzDecoder;
 use serde::{Deserialize, Serialize};
 use ureq::Agent;
 use ureq::tls::TlsConfig;
@@ -45,6 +46,14 @@ pub struct Meta {
 
 fn now() -> Result<u64> {
     Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+
+fn check_gzip(source: &Source, path: &Path) -> io::Result<()> {
+    if source.name.ends_with(".gz") {
+        let file = BufReader::with_capacity(1 << 20, File::open(path)?);
+        io::copy(&mut MultiGzDecoder::new(file), &mut io::sink())?;
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -193,7 +202,10 @@ impl Fetcher {
 
     pub fn fetch(&self, source: &Source) -> Result<Outcome> {
         let path = source.path(&self.dir);
-        let mut previous = self.meta(source);
+        // Without this, a damaged copy stays in use for as long as the server answers 304.
+        let mut previous = self
+            .meta(source)
+            .filter(|_| check_gzip(source, &path).is_ok());
 
         let mut request = self.agent.get(&source.url);
         if let Some(token) = &self.github_token
@@ -253,6 +265,10 @@ impl Fetcher {
             .into_inner()
             .map_err(io::IntoInnerError::into_error)?
             .sync_all()?;
+        if let Err(error) = check_gzip(source, &partial) {
+            let _ = fs::remove_file(&partial);
+            return Err(error).with_context(|| format!("damaged gzip from {}", source.url));
+        }
         fs::rename(&partial, &path)?;
 
         let fetched_at = now()?;
@@ -273,7 +289,11 @@ impl Fetcher {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Read;
     use std::net::TcpListener;
+
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
 
     use super::*;
 
@@ -305,6 +325,66 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         assert!(result.is_err());
         assert_eq!(retries, 2);
+    }
+
+    fn gzip(data: &[u8]) -> Vec<u8> {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder.write_all(data).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn serve(bodies: Vec<Vec<u8>>) -> (u16, thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = thread::spawn(move || {
+            let mut requests = Vec::new();
+            for body in bodies {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = Vec::new();
+                let mut buffer = [0; 1024];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let read = stream.read(&mut buffer).unwrap();
+                    assert!(read > 0);
+                    request.extend_from_slice(&buffer[..read]);
+                }
+                requests.push(String::from_utf8(request).unwrap().to_lowercase());
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nETag: \"a\"\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                )
+                .unwrap();
+                stream.write_all(&body).unwrap();
+            }
+            requests
+        });
+        (port, server)
+    }
+
+    #[test]
+    fn downloads_a_damaged_gzip_again() {
+        let good = gzip(b"routes");
+        let mut damaged = good.clone();
+        let crc = damaged.len() - 8;
+        damaged[crc] ^= 1;
+        let (port, server) = serve(vec![damaged.clone(), good.clone(), good.clone()]);
+        let dir = std::env::temp_dir().join(format!("fetch-gzip-{}", std::process::id()));
+        let fetcher = Fetcher::new(&dir).unwrap();
+        let source = Source::new("dump.gz", format!("http://127.0.0.1:{port}/"));
+
+        let mut retries = 0;
+        fetcher
+            .fetch_with_retries(&source, &[Duration::ZERO], |_, _| retries += 1)
+            .unwrap();
+        assert_eq!(retries, 1);
+        assert_eq!(fs::read(source.path(&dir)).unwrap(), good);
+
+        fs::write(source.path(&dir), &damaged).unwrap();
+        fetcher.fetch(&source).unwrap();
+        let copy = fs::read(source.path(&dir)).unwrap();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(copy, good);
+        assert!(!server.join().unwrap()[2].contains("if-none-match"));
     }
 
     #[test]
