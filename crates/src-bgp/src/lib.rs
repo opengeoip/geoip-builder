@@ -1,8 +1,10 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::{self, BufReader, Read};
 use std::net::IpAddr;
 use std::path::Path;
+use std::rc::Rc;
 
 use anyhow::{Context, Result};
 use bgpkit_parser::BgpkitParser;
@@ -13,6 +15,40 @@ use model::{Asn, Origin, Route};
 
 pub const IPV4_LENGTHS: std::ops::RangeInclusive<u8> = 8..=24;
 pub const IPV6_LENGTHS: std::ops::RangeInclusive<u8> = 16..=48;
+
+#[derive(Default)]
+enum End {
+    #[default]
+    NotReached,
+    Reached,
+    Failed(io::Error),
+}
+
+// The parser takes a read error for the end of the file, and stops without a word.
+struct Watched<R> {
+    reader: R,
+    end: Rc<RefCell<End>>,
+}
+
+impl<R: Read> Read for Watched<R> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        let result = self.reader.read(buffer);
+        match &result {
+            Ok(0) if !buffer.is_empty() => {
+                let mut end = self.end.borrow_mut();
+                if matches!(*end, End::NotReached) {
+                    *end = End::Reached;
+                }
+            }
+            Err(error) if error.kind() != io::ErrorKind::Interrupted => {
+                *self.end.borrow_mut() =
+                    End::Failed(io::Error::new(error.kind(), error.to_string()));
+            }
+            _ => {}
+        }
+        result
+    }
+}
 
 #[derive(Default)]
 pub struct RibCollector {
@@ -27,12 +63,17 @@ impl RibCollector {
         } else {
             Box::new(BufReader::with_capacity(1 << 20, file))
         };
-        self.add_reader(reader);
-        Ok(())
+        self.add_reader(reader)
+            .with_context(|| format!("reading {}", path.display()))
     }
 
-    pub fn add_reader<R: Read>(&mut self, reader: R) {
-        let parser = BgpkitParser::from_reader(reader).disable_warnings();
+    pub fn add_reader<R: Read>(&mut self, reader: R) -> Result<()> {
+        let end = Rc::new(RefCell::new(End::default()));
+        let watched = Watched {
+            reader,
+            end: Rc::clone(&end),
+        };
+        let parser = BgpkitParser::from_reader(watched).disable_warnings();
         let mut current: Option<IpNet> = None;
         let mut seen: HashSet<(IpAddr, Asn)> = HashSet::new();
         for route in parser.into_route_iter() {
@@ -63,6 +104,11 @@ impl RibCollector {
                     .entry(origin)
                     .or_default() += 1;
             }
+        }
+        match end.take() {
+            End::Reached => Ok(()),
+            End::Failed(error) => Err(error.into()),
+            End::NotReached => anyhow::bail!("the parser stopped before the end"),
         }
     }
 
@@ -96,6 +142,32 @@ pub fn is_routable(prefix: IpNet) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Broken;
+
+    impl Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::InvalidData))
+        }
+    }
+
+    #[test]
+    fn reports_a_read_error() {
+        let mut rib = RibCollector::default();
+        assert!(rib.add_reader(io::empty()).is_ok());
+        assert!(rib.add_reader(Broken).is_err());
+    }
+
+    #[test]
+    fn reports_an_unreadable_rest() {
+        let mut oversized = vec![0, 0, 0, 0, 0, 13, 0, 2, 0xff, 0xff, 0xff, 0xff];
+        oversized.resize(1 << 20, 0);
+        assert!(
+            RibCollector::default()
+                .add_reader(oversized.as_slice())
+                .is_err()
+        );
+    }
 
     #[test]
     fn keeps_global_unicast_lengths_only() {
