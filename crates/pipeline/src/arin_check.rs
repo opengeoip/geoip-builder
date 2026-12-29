@@ -21,7 +21,7 @@ pub struct Check {
     pub differing: usize,
     pub failed: usize,
     pub withdrawn: usize,
-    pub withdrawn_networks: Vec<IpNet>,
+    pub outdated_networks: Vec<IpNet>,
 }
 
 pub fn run(data_dir: &Path, sample: usize, interval: Duration, log: &mut Log<'_>) -> Result<Check> {
@@ -36,7 +36,7 @@ pub fn run(data_dir: &Path, sample: usize, interval: Duration, log: &mut Log<'_>
     let fetcher = Fetcher::new(data_dir.join("arin-rdap"))?;
     let (mut matching, mut differing, mut failed) = (0, 0, 0);
     let mut withdrawn = 0;
-    let mut withdrawn_networks = Vec::new();
+    let mut outdated_networks = Vec::new();
     for (index, range) in candidates.iter().enumerate() {
         if index > 0 {
             thread::sleep(interval);
@@ -56,6 +56,8 @@ pub fn run(data_dir: &Path, sample: usize, interval: Duration, log: &mut Log<'_>
             Some(live) if live.as_deref() == range.geofeed() => matching += 1,
             Some(live) => {
                 differing += 1;
+                outdated_networks
+                    .extend(range_to_networks(range.start, range.end).unwrap_or_default());
                 log(format!(
                     "arin check: {} lists {:?}, RDAP now says {:?}",
                     range.handle,
@@ -65,7 +67,7 @@ pub fn run(data_dir: &Path, sample: usize, interval: Duration, log: &mut Log<'_>
             }
             None => {
                 withdrawn += 1;
-                withdrawn_networks
+                outdated_networks
                     .extend(range_to_networks(range.start, range.end).unwrap_or_default());
                 log(format!(
                     "arin check: {} lists {:?}, RDAP no longer has this network",
@@ -85,7 +87,7 @@ pub fn run(data_dir: &Path, sample: usize, interval: Duration, log: &mut Log<'_>
         differing,
         failed,
         withdrawn,
-        withdrawn_networks,
+        outdated_networks,
     })
 }
 
