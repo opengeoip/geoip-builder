@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.21](https://github.com/opengeoip/geoip-builder/compare/v0.4.20...v0.4.21) - 2026-12-29
+
+### Fixed
+
+- *(discover)* drop the ARIN records that differ from RDAP ([#122](https://github.com/opengeoip/geoip-builder/pull/122))
+
 ## [0.4.20](https://github.com/opengeoip/geoip-builder/compare/v0.4.19...v0.4.20) - 2026-12-29
 
 ### Fixed
