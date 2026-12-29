@@ -119,6 +119,9 @@ pub fn geofeed_fetcher(data_dir: &Path, global_timeout: Duration) -> Result<Fetc
     )
 }
 
+// A host with hundreds of geofeeds that stops answering would hold the crawl for hours.
+const GEOFEED_HOST_BUDGET: Duration = Duration::from_secs(15 * 60);
+
 fn geofeeds(options: &FetchOptions<'_>, log: &mut Log<'_>) -> Result<()> {
     let urls = geofeed_urls(&src_geofeed::list::read(&catalog::path(
         options.data_dir,
@@ -126,7 +129,12 @@ fn geofeeds(options: &FetchOptions<'_>, log: &mut Log<'_>) -> Result<()> {
     ))?);
     let fetcher = geofeed_fetcher(options.data_dir, Duration::from_secs(120))?;
     let started = Instant::now();
-    let stats = src_geofeed::crawl(&fetcher, &urls, options.geofeed_workers);
+    let stats = src_geofeed::crawl(
+        &fetcher,
+        &urls,
+        options.geofeed_workers,
+        GEOFEED_HOST_BUDGET,
+    );
     log(format!(
         "geofeeds: {} URLs, {} downloaded, {} not modified, {} failed, in {:.1?}",
         urls.len(),

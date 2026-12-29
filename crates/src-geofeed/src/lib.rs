@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::io::BufRead;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use fetch::{Fetcher, Outcome, Source};
@@ -133,7 +133,12 @@ pub struct CrawlStats {
     pub failures: Vec<(String, String)>,
 }
 
-pub fn crawl(fetcher: &Fetcher, urls: &[String], workers: usize) -> CrawlStats {
+pub fn crawl(
+    fetcher: &Fetcher,
+    urls: &[String],
+    workers: usize,
+    host_budget: Duration,
+) -> CrawlStats {
     let mut by_host: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for url in urls {
         by_host
@@ -154,7 +159,13 @@ pub fn crawl(fetcher: &Fetcher, urls: &[String], workers: usize) -> CrawlStats {
                     let Some(group) = groups.lock().unwrap().next() else {
                         break;
                     };
+                    let started = Instant::now();
                     for (index, url) in group.into_iter().enumerate() {
+                        if started.elapsed() >= host_budget {
+                            let error = "skipped, the host is over its time budget".to_string();
+                            failures.lock().unwrap().push((url, error));
+                            continue;
+                        }
                         if index > 0 {
                             std::thread::sleep(Duration::from_millis(500));
                         }
@@ -240,6 +251,28 @@ mod tests {
             text(&[Cow::Borrowed("Zürich")], 0).as_deref(),
             Some("Zürich")
         );
+    }
+
+    #[test]
+    fn skips_the_urls_of_a_host_over_its_budget() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let dir = std::env::temp_dir().join(format!("crawl-budget-{}", std::process::id()));
+        let fetcher = Fetcher::new(&dir).unwrap();
+        let urls: Vec<String> = (0..4)
+            .map(|i| format!("http://127.0.0.1:{port}/{i}.csv"))
+            .collect();
+        let stats = crawl(&fetcher, &urls, 1, Duration::from_millis(250));
+        let _ = std::fs::remove_dir_all(&dir);
+        let skipped = stats
+            .failures
+            .iter()
+            .filter(|(_, error)| error.starts_with("skipped"))
+            .count();
+        assert_eq!((stats.failures.len(), skipped), (4, 2));
     }
 
     #[test]
