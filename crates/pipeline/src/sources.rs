@@ -18,8 +18,8 @@ pub fn delegated(registry: Registry) -> Source {
     )
 }
 
-pub fn atlas() -> Source {
-    let (year, month, day) = civil_from_days(today() as i64 - 1);
+pub fn atlas(days_ago: i64) -> Source {
+    let (year, month, day) = civil_from_days(today() as i64 - days_ago);
     Source::new(
         "atlas-probes.json.bz2",
         src_atlas::archive_url(year, month, day),
@@ -137,7 +137,6 @@ pub fn all(collectors: &[String], vrps_url: &str) -> Vec<Source> {
     sources.extend(collectors.iter().map(|c| ris(c)));
     sources.extend(rpsl().into_iter().map(|(source, _)| source));
     sources.push(arin_geofeed_inetnums());
-    sources.push(atlas());
     sources.push(peeringdb());
     sources.push(anycast(4));
     sources.push(anycast(6));

@@ -60,6 +60,13 @@ pub fn is_rate_limited(error: &anyhow::Error) -> bool {
     )
 }
 
+pub fn is_not_found(error: &anyhow::Error) -> bool {
+    matches!(
+        error.downcast_ref::<ureq::Error>(),
+        Some(ureq::Error::StatusCode(404))
+    )
+}
+
 pub fn is_transient(error: &anyhow::Error) -> bool {
     match error.downcast_ref::<ureq::Error>() {
         Some(ureq::Error::StatusCode(status)) => matches!(status, 408 | 429 | 500..),
@@ -288,6 +295,13 @@ mod tests {
         ));
         assert!(!is_transient(&ureq::Error::StatusCode(404).into()));
         assert!(!is_transient(&anyhow::anyhow!("parse error")));
+    }
+
+    #[test]
+    fn not_found_through_a_context() {
+        let error = |status| anyhow::Error::from(ureq::Error::StatusCode(status)).context("GET");
+        assert!(is_not_found(&error(404)));
+        assert!(!is_not_found(&error(503)));
     }
 
     #[test]
