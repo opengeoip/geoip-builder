@@ -360,6 +360,7 @@ name = "fetch"
 version = "0.4.21"
 dependencies = [
  "anyhow",
+ "flate2",
  "serde",
  "serde_json",
  "ureq",
