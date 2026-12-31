@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.22](https://github.com/opengeoip/geoip-builder/compare/v0.4.21...v0.4.22) - 2026-12-31
+
+### Fixed
+
+- *(fetch)* refuse damaged gzip dumps ([#121](https://github.com/opengeoip/geoip-builder/pull/121))
+
 ## [0.4.21](https://github.com/opengeoip/geoip-builder/compare/v0.4.20...v0.4.21) - 2026-12-29
 
 ### Fixed
