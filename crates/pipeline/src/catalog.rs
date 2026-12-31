@@ -61,13 +61,13 @@ pub fn path(data_dir: &Path, spec: &str) -> PathBuf {
     }
 }
 
-fn discovered(data_dir: &Path, withdrawn: &[IpNet], log: &mut Log<'_>) -> Result<Vec<list::Row>> {
-    let withdrawn: HashSet<&IpNet> = withdrawn.iter().collect();
+fn discovered(data_dir: &Path, outdated: &[IpNet], log: &mut Log<'_>) -> Result<Vec<list::Row>> {
+    let outdated: HashSet<&IpNet> = outdated.iter().collect();
     let rows: Vec<list::Row> = rpsl_records(data_dir, log)?
         .references
         .into_iter()
         .filter(|(registry, reference)| {
-            *registry != Registry::Arin || !withdrawn.contains(&reference.network)
+            *registry != Registry::Arin || !outdated.contains(&reference.network)
         })
         .map(|(registry, reference)| list::Row {
             url: reference.url,
@@ -88,10 +88,10 @@ fn discovered(data_dir: &Path, withdrawn: &[IpNet], log: &mut Log<'_>) -> Result
 pub fn refresh(
     data_dir: &Path,
     catalog: &Path,
-    withdrawn: &[IpNet],
+    outdated: &[IpNet],
     log: &mut Log<'_>,
 ) -> Result<()> {
-    let rows = list::merge_discovered(catalog, discovered(data_dir, withdrawn, log)?)?;
+    let rows = list::merge_discovered(catalog, discovered(data_dir, outdated, log)?)?;
     log(format!("{}: {rows} rows", catalog.display()));
     Ok(())
 }
@@ -120,15 +120,15 @@ pub fn discover(options: &DiscoverOptions<'_>, log: &mut Log<'_>) -> Result<()> 
         log,
     )?;
     accept(&check)?;
-    if !check.withdrawn_networks.is_empty() {
+    if !check.outdated_networks.is_empty() {
         log(format!(
-            "arin check: dropping {} networks that RDAP no longer has",
-            check.withdrawn_networks.len()
+            "arin check: dropping {} networks that RDAP no longer has or lists differently",
+            check.outdated_networks.len()
         ));
     }
-    let withdrawn = &check.withdrawn_networks;
+    let outdated = &check.outdated_networks;
     let Some(manual) = options.manual else {
-        return refresh(options.data_dir, options.output, withdrawn, log);
+        return refresh(options.data_dir, options.output, outdated, log);
     };
     let manual = list::read_manual(manual)?;
     let problems = list::problems(&manual);
@@ -139,24 +139,25 @@ pub fn discover(options: &DiscoverOptions<'_>, log: &mut Log<'_>) -> Result<()> 
         options.output,
         manual
             .into_iter()
-            .chain(discovered(options.data_dir, withdrawn, log)?),
+            .chain(discovered(options.data_dir, outdated, log)?),
     )?;
     log(format!("{}: {rows} rows", options.output.display()));
     Ok(())
 }
 
-// A network RDAP no longer has is only stale, and its reference is dropped. Many of
-// them in one sample point at the ARIN file itself.
-const MAX_WITHDRAWN_PERCENT: usize = 30;
+// A network RDAP no longer has or lists differently is only stale, and its reference is
+// dropped. Many of them in one sample point at the ARIN file itself.
+const MAX_OUTDATED_PERCENT: usize = 30;
 
 fn accept(check: &arin_check::Check) -> Result<()> {
-    if check.differing > 0 {
+    if check.differing > 0 && check.differing * 100 >= check.sampled * MAX_OUTDATED_PERCENT {
         anyhow::bail!(
-            "{} sampled ARIN records differ from RDAP, refusing the ARIN geofeed references",
-            check.differing
+            "{} of {} sampled ARIN records differ from RDAP, refusing the ARIN geofeed references",
+            check.differing,
+            check.sampled
         );
     }
-    if check.withdrawn > 0 && check.withdrawn * 100 >= check.sampled * MAX_WITHDRAWN_PERCENT {
+    if check.withdrawn > 0 && check.withdrawn * 100 >= check.sampled * MAX_OUTDATED_PERCENT {
         anyhow::bail!(
             "{} of {} sampled ARIN records are gone from RDAP, refusing the ARIN geofeed references",
             check.withdrawn,
@@ -264,14 +265,15 @@ mod tests {
             differing,
             failed: 0,
             withdrawn,
-            withdrawn_networks: Vec::new(),
+            outdated_networks: Vec::new(),
         }
     }
 
     #[test]
-    fn accepts_a_few_withdrawn_networks() {
+    fn accepts_a_few_outdated_networks() {
         assert!(accept(&check(0, 0)).is_ok());
         assert!(accept(&check(0, 2)).is_ok());
+        assert!(accept(&check(2, 0)).is_ok());
     }
 
     #[test]
@@ -280,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_any_differing_geofeed() {
-        assert!(accept(&check(1, 0)).is_err());
+    fn refuses_many_differing_geofeeds() {
+        assert!(accept(&check(3, 0)).is_err());
     }
 }

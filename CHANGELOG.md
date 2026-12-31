@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.21](https://github.com/opengeoip/geoip-builder/compare/v0.4.20...v0.4.21) - 2026-12-29
+
+### Fixed
+
+- *(discover)* drop the ARIN records that differ from RDAP ([#122](https://github.com/opengeoip/geoip-builder/pull/122))
+
+## [0.4.20](https://github.com/opengeoip/geoip-builder/compare/v0.4.19...v0.4.20) - 2026-12-29
+
+### Fixed
+
+- *(fetch)* use the previous Atlas archive until the new one is published ([#120](https://github.com/opengeoip/geoip-builder/pull/120))
+- *(fetch)* limit the time spent on one geofeed host ([#128](https://github.com/opengeoip/geoip-builder/pull/128))
+
+### Other
+
+- update Cargo.lock dependencies
+
 ## [0.4.19](https://github.com/opengeoip/geoip-builder/compare/v0.4.18...v0.4.19) - 2026-12-12
 
 ### Added
